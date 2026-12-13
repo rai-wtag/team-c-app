@@ -103,7 +103,7 @@ for (const p of [...packages.values()].sort((a, b) => a.file.localeCompare(b.fil
         `**Vulnerability:** ${v.VulnerabilityID}${v.Title ? ` – ${v.Title}` : ''}`,
       ].join('\n\n'),
       mitigation: v.FixedVersion
-        ? `Upgrade ${p.name} from ${p.version} to ${v.FixedVersion} or later.`
+        ? `Upgrade ${p.name} ${p.version} to a fixed version (fixed in: ${v.FixedVersion}).`
         : `No fixed version of ${p.name} published yet.`,
       vulnerability_ids: [v.VulnerabilityID, ...(v.VendorIDs || [])],
       fix_available: !!v.FixedVersion,
