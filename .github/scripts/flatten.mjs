@@ -24,7 +24,10 @@ const includeTransitive = process.env.INCLUDE_TRANSITIVE === 'true';
 const ECOSYSTEM = { npm: 'npm', pypi: 'pypi', maven: 'maven', rubygems: 'gem', go: 'golang', crate: 'cargo', packagist: 'composer', nuget: 'nuget' };
 const norm = name => name.toLowerCase().replace(/[-_.]+/g, '-');
 const key = (eco, file, name) => `${eco}|${path.dirname(file)}|${norm(name)}`;
-const SEVERITY = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' };
+// Python names are case-insensitive and treat - _ . alike (PEP 503): PyJWT and pyjwt are one
+// package, so they are written in normalised form. Other ecosystems keep the name as is.
+const displayName = (eco, name) => (eco === 'pypi' ? norm(name) : name);
+const SEVERITY ={ CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' };
 
 // Packages Trivy found, per lockfile. Files without a dependency graph (requirements.txt,
 // gradle.lockfile) have no Relationship: every package listed there is taken as direct.
@@ -39,7 +42,7 @@ for (const result of trivy.Results || []) {
     const k = key(eco, result.Target, p.Name);
     if (packages.has(k)) continue;
     packages.set(k, {
-      name: p.Name, version: p.Version, eco, file: result.Target, relationship, purl,
+      name: displayName(eco, p.Name), written: p.Name, version: p.Version, eco, file: result.Target, relationship, purl,
       vulns: vulns.filter(v => v.PkgName === p.Name && v.InstalledVersion === p.Version),
       updates: [],
     });
@@ -63,7 +66,7 @@ for (const repo of Object.values(renovate?.repositories || {})) {
         let pkg = packages.get(key(eco, file.packageFile, d.packageName || d.depName));
         if (!pkg) {
           const current = d.lockedVersion || d.currentVersion || d.currentValue;
-          pkg = { name: d.depName, version: current, eco, file: file.packageFile, relationship: 'direct', purl: '', vulns: [], updates: [] };
+          pkg = { name: displayName(eco, d.depName), written: d.depName, version: current, eco, file: file.packageFile, relationship: 'direct', purl: '', vulns: [], updates: [] };
           unmatched.push(`${eco} ${d.depName} ${current} (${file.packageFile})`);
         }
         pkg.updates.push(...d.updates.map(u => ({ ...u, manifest: file.packageFile, currentValue: d.currentValue })));
@@ -79,6 +82,7 @@ for (const repo of Object.values(renovate?.repositories || {})) {
 const findings = [];
 const packageLines = p => [
   `**Package:** ${p.name} ${p.version}`,
+  ...(p.written !== p.name ? [`**Written in the file as:** ${p.written}`] : []),
   `**Ecosystem:** ${p.eco}`,
   `**File:** ${p.file}`,
   `**Dependency:** ${p.relationship}`,
@@ -145,4 +149,4 @@ if (!findings.length) {
 fs.writeFileSync(outPath, JSON.stringify({ findings }, null, 2));
 const count = t => findings.filter(f => f.tags.includes(t)).length;
 console.log(`${packages.size} packages → ${findings.length} rows: ${count('vulnerability')} vulnerabilities, ${count('update')} updates, ${count('ok')} up to date`);
-for (const u of unmatched) console.log(`::warning::Renovate dependency not found in the Trivy report (name kept as Renovate writes it): ${u}`);
+for (const u of unmatched) console.log(`::warning::Renovate dependency not found in the Trivy report (rows use Renovate's data):${u}`);
