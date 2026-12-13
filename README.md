@@ -13,9 +13,9 @@ test `Trivy + Renovate (flat)`).
 
 Each row in DefectDojo is one of:
 
-- `CVE-… in <package> <version>` – a vulnerability Trivy found (severity from Trivy)
-- `Update <package> <current> → <new> (patch|minor|major)` – an update Renovate proposes (Info)
-- `<package> <version>: no known vulnerability, up to date` (Info)
+- `CVE-… in <package> [<current> → <fixed version>]` – a vulnerability Trivy found (severity from Trivy)
+- `Update <package> (<current> → <new>) patch|minor|major` – an update Renovate proposes (Info)
+- `<package> <version>: up to date` (Info)
 
 Package names are written the way Trivy writes them, also for Renovate rows.
 The workflow is `.github/workflows/security-scan.yml`, the merge script `.github/scripts/flatten.mjs`.

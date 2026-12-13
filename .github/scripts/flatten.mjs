@@ -1,8 +1,8 @@
 // Flattens a Trivy report (--list-all-pkgs) and a Renovate dry-run report into one
 // DefectDojo "Generic Findings Import" file. One row per:
-//   - vulnerability of a package (Trivy)            title "CVE-… in <pkg> <version>"
-//   - update Renovate proposes for a package         title "Update <pkg> <current> → <new> (<type>)"
-//   - package with neither                           title "<pkg> <version>: no known vulnerability, up to date"
+//   - vulnerability of a package (Trivy)            title "CVE-… in <pkg> [<current> → <fixed>]"
+//   - update Renovate proposes for a package         title "Update <pkg> (<current> → <new>) <type>"
+//   - package with neither                           title "<pkg> <version>: up to date"
 // Package names are always written the way Trivy writes them, also on Renovate rows.
 //
 // Usage: node flatten.mjs <trivy-report.json> <renovate-report.json> <out.json>
@@ -27,7 +27,22 @@ const key = (eco, file, name) => `${eco}|${path.dirname(file)}|${norm(name)}`;
 // Python names are case-insensitive and treat - _ . alike (PEP 503): PyJWT and pyjwt are one
 // package, so they are written in normalised form. Other ecosystems keep the name as is.
 const displayName = (eco, name) => (eco === 'pypi' ? norm(name) : name);
-const SEVERITY ={ CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' };
+// Trivy may list one fixed version per release line ("2.2.2, 1.0.2"): the title shows the
+// lowest one above the installed version. Parts are compared as numbers where they are numbers.
+const compareVersions = (a, b) => {
+  const pa = a.split(/[^0-9A-Za-z]+/), pb = b.split(/[^0-9A-Za-z]+/);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? '0', y = pb[i] ?? '0';
+    const d = /^\d+$/.test(x) && /^\d+$/.test(y) ? Number(x) - Number(y) : x.localeCompare(y);
+    if (d) return d;
+  }
+  return 0;
+};
+const fixTarget = (installed, fixed) => {
+  const options = fixed.split(',').map(s => s.trim()).filter(Boolean);
+  return options.filter(v => compareVersions(v, installed) > 0).sort(compareVersions)[0] || options[0];
+};
+const SEVERITY = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' };
 
 // Packages Trivy found, per lockfile. Files without a dependency graph (requirements.txt,
 // gradle.lockfile) have no Relationship: every package listed there is taken as direct.
@@ -100,7 +115,7 @@ for (const p of [...packages.values()].sort((a, b) => a.file.localeCompare(b.fil
     seen.add(v.VulnerabilityID);
     findings.push({
       ...base(p, ['vulnerability', 'trivy']),
-      title: `${v.VulnerabilityID} in ${p.name} ${p.version}`,
+      title: `${v.VulnerabilityID} in ${p.name} [${p.version} → ${v.FixedVersion ? fixTarget(p.version, v.FixedVersion) : 'no fix yet'}]`,
       severity: SEVERITY[v.Severity] || 'Info',
       description: [
         '**Type:** vulnerability (Trivy)', ...packageLines(p),
@@ -120,7 +135,7 @@ for (const p of [...packages.values()].sort((a, b) => a.file.localeCompare(b.fil
     const type = u.updateType || 'update';
     findings.push({
       ...base(p, ['update', 'renovate', type]),
-      title: `Update ${p.name} ${p.version} → ${u.newVersion} (${type})`,
+      title: `Update ${p.name} (${p.version} → ${u.newVersion}) ${type}`,
       severity: 'Info',
       description: [
         '**Type:** update (Renovate)', ...packageLines(p),
@@ -134,7 +149,7 @@ for (const p of [...packages.values()].sort((a, b) => a.file.localeCompare(b.fil
   if (!p.vulns.length && !p.updates.length) {
     findings.push({
       ...base(p, ['ok']),
-      title: `${p.name} ${p.version}: no known vulnerability, up to date`,
+      title: `${p.name} ${p.version}: up to date`,
       severity: 'Info',
       description: ['**Type:** package without vulnerability or update', ...packageLines(p)].join('\n\n'),
       unique_id_from_tool: `ok|${p.file}|${p.name}|${p.version}`,
