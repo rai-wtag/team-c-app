@@ -1,0 +1,119 @@
+# Flat scan: Trivy (all packages + CVEs) and Renovate (dry run, available updates) are merged
+# into one flat list and imported into DefectDojo as one Generic Findings test.
+# Repository secrets: DEFECTDOJO_URL, DEFECTDOJO_TOKEN (without them the upload is skipped).
+name: Security scan (flat)
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_VERSION: 0.76.2
+  RENOVATE_VERSION: 44.263.5
+  INCLUDE_TRANSITIVE: "false"   # "true" also lists sub-dependencies
+  DEFECTDOJO_ORGANIZATION: team-c
+  DEFECTDOJO_ENGAGEMENT: "Flat scan"
+  DEFECTDOJO_TEST: "Trivy + Renovate (flat)"
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Install Trivy and Renovate
+        run: |
+          cd "$RUNNER_TEMP"
+          BASE="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          TARBALL="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -sSfLO "$BASE/$TARBALL" -O "$BASE/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep " $TARBALL\$" "trivy_${TRIVY_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "$TARBALL" trivy
+          sudo mv trivy /usr/local/bin/trivy
+          npm install -g --ignore-scripts "renovate@${RENOVATE_VERSION}"
+          trivy --version && renovate --version
+
+      - name: Trivy (all packages)
+        run: trivy fs . --scanners vuln --list-all-pkgs --format json --output trivy-report.json --exit-code 0
+
+      - name: Renovate (dry run)
+        env:
+          RENOVATE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RENOVATE_PLATFORM: github
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_DRY_RUN: full
+          RENOVATE_ONBOARDING: 'false'
+          RENOVATE_REQUIRE_CONFIG: optional
+          RENOVATE_REPORT_TYPE: file
+          RENOVATE_REPORT_PATH: renovate-report.json
+          LOG_LEVEL: info
+        run: renovate
+
+      - name: Flatten into one list
+        run: |
+          node .github/scripts/flatten.mjs trivy-report.json renovate-report.json flat-findings.json
+          node -e '
+            const rows = require("./flat-findings.json").findings;
+            const out = ["## Flat list", "", "| Severity | Finding | File |", "|---|---|---|",
+              ...rows.map(f => `| ${f.severity} | ${f.title} | ${f.file_path} |`)];
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, out.join("\n") + "\n");
+          '
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports
+          path: |
+            trivy-report.json
+            renovate-report.json
+            flat-findings.json
+          retention-days: 30
+
+      - name: Import into DefectDojo
+        env:
+          DEFECTDOJO_URL: ${{ secrets.DEFECTDOJO_URL }}
+          DEFECTDOJO_TOKEN: ${{ secrets.DEFECTDOJO_TOKEN }}
+        run: |
+          if [ -z "$DEFECTDOJO_URL" ] || [ -z "$DEFECTDOJO_TOKEN" ]; then
+            echo "::warning::DEFECTDOJO_URL / DEFECTDOJO_TOKEN not set, skipping DefectDojo import"
+            exit 0
+          fi
+          resp=$(curl --fail-with-body -sS --retry 3 --retry-all-errors --max-time 120 \
+            -X POST "${DEFECTDOJO_URL%/}/api/v2/reimport-scan/" \
+            -H "Authorization: Token $DEFECTDOJO_TOKEN" \
+            -H "ngrok-skip-browser-warning: true" \
+            -F "scan_type=Generic Findings Import" -F "file=@flat-findings.json" \
+            -F "product_type_name=$DEFECTDOJO_ORGANIZATION" \
+            -F "product_name=${{ github.event.repository.name }}" \
+            -F "engagement_name=$DEFECTDOJO_ENGAGEMENT" \
+            -F "engagement_end_date=$(date -d '+1 year' +%F)" \
+            -F "test_title=$DEFECTDOJO_TEST" \
+            -F "auto_create_context=true" \
+            -F "active=true" -F "verified=false" -F "close_old_findings=true" \
+            -F "branch_tag=$GITHUB_REF_NAME" -F "commit_hash=$GITHUB_SHA" -F "build_id=$GITHUB_RUN_ID") \
+            || { echo "::error::DefectDojo import failed: $resp"; exit 1; }
+          node -e '
+            const r = JSON.parse(process.argv[1]), d = r.statistics?.delta || {};
+            const n = k => d[k]?.total?.total ?? "?";
+            const line = `DefectDojo test ${r.test_id || r.test}: created ${n("created")}, closed ${n("closed")}, reactivated ${n("reactivated")}, untouched ${n("untouched")}`;
+            console.log(line);
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${line}\n`);
+          ' "$resp"

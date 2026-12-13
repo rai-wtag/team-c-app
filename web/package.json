@@ -1,0 +1,10 @@
+{
+  "name": "team-c-web",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "dayjs": "1.11.23",
+    "json5": "2.2.1",
+    "ua-parser-js": "0.7.30"
+  }
+}
