@@ -1,7 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
-  "enabledManagers": ["npm", "pip_requirements"],
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "npm",
+    "pip_requirements",
+    "maven"
+  ],
   "minimumReleaseAge": "7 days",
   "separateMinorPatch": true
 }

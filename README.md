@@ -9,6 +9,7 @@ test `Trivy + Renovate (flat)`).
 | `web/` | `package.json` + `package-lock.json` | dayjs, json5, ua-parser-js |
 | `api/` | `requirements.txt` | PyJWT, tqdm, six |
 | `worker/` | `requirements.txt` | pyjwt, zipp |
+| `service/` | `pom.xml` | org.jsoup:jsoup |
 
 Each row in DefectDojo is one of:
 
